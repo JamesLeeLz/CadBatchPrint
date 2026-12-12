@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller 打包产物（成品 exe 除外，用户要求一并上传）
+build/
+dist/*
+!dist/CadBatchPrint.exe
+*.spec
+
+# 日志与结果
+*.log
+
+# IDE / 编辑器
+.idea/
+.vscode/
+*.swp
+
+# 系统文件
+Thumbs.db
+.DS_Store

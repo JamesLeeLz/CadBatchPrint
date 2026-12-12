@@ -1,5 +1,7 @@
 # AutoCAD 图纸批量打印工具（A4 / Extents / Fit）
 
+> 本项目制作于 **DeepSeek 4.1 Flash**。
+
 单文件 Python + Tkinter 图形界面小工具，零第三方依赖。选择一个文件夹，把其中所有
 `.dwg`（不递归子目录）按 **A4 / Extents / Fit** 直接发送到物理打印机出纸。
 

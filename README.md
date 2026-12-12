@@ -13,41 +13,44 @@ AutoCAD 官方无界面核心 **accoreconsole.exe**（不弹窗、启动快、�
 
 ---
 
-## 一、文件清单
+## 一、获取程序
 
-| 文件 | 说明 |
-|------|------|
-| `cad_batch_print.py` | 主程序（单文件，可直接运行） |
-| `README.md` | 本说明 |
-| `打包.bat` | PyInstaller 打包成单 exe 的一键脚本 |
+### 方式 1：直接下载成品 exe（推荐，免 Python 环境）
 
----
+到本仓库的 **Releases** 页下载 `CadBatchPrint.exe`：
+https://github.com/JamesLeeLz/CadBatchPrint/releases
 
-## 二、运行方法
+下载后直接双击运行，无需安装 Python。可复制到任意 Windows 机器（已装 AutoCAD）使用。
 
-### 方式 1：直接用 Python 运行（需已安装 Python 3.7+，无需任何第三方库）
+### 方式 2：用 Python 源码运行（需已安装 Python 3.7+，无需第三方库）
 
 ```bat
 python cad_batch_print.py
 ```
 
-### 方式 2：打包成单 exe（免 Python 环境）
+### 方式 3：自行打包成单 exe
 
-先安装 PyInstaller：
+先安装 PyInstaller，再执行：
 
 ```bat
 pip install pyinstaller
-```
-
-然后双击 `打包.bat`，或在命令行执行：
-
-```bat
 pyinstaller --noconfirm --clean --onefile --windowed --name CadBatchPrint cad_batch_print.py
 ```
 
-产物在 `dist\CadBatchPrint.exe`，复制到任意 Windows 机器（已装 AutoCAD）即可双击运行。
+产物在 `dist\CadBatchPrint.exe`。
 
 > 说明：`--windowed` 表示无控制台窗口；日志全部写入文件，不依赖控制台输出。
+
+---
+
+## 二、文件清单
+
+| 文件 | 说明 |
+|------|------|
+| `cad_batch_print.py` | 主程序（单文件，可直接运行） |
+| `README.md` | 本说明 |
+
+成品 `CadBatchPrint.exe` 在 Releases 页发布，不入库。
 
 ---
 

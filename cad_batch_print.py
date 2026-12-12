@@ -9,9 +9,11 @@ AutoCAD 图纸批量打印工具（A4 / Extents / Fit / accoreconsole 无界面�
 - 输出：直接发送到物理打印机（提交到 Windows 打印队列即视为完成，不等出纸）
 - 图纸：单图单文件，用户选择一个文件夹，打印其中所有 .dwg（不递归子目录）
 - 形态：Tkinter 图形界面，每次运行前选打印机
-- 引擎：优先 accoreconsole.exe（无界面核心，逐图单进程，不弹窗、启动快、无
-  多文档切换问题）；找不到时自动回退 acad.exe（完整版，同样逐图单进程兜底）。
-  每张 .dwg 起一个独立进程，跑完退出再下一张，天然规避多文档切换失控 bug。
+- 引擎：只用 accoreconsole.exe（AutoCAD 无界面核心）。逐图单进程，不弹窗、
+  启动快、无多文档切换问题；每张 .dwg 起一个独立进程，跑完退出再下一张，
+  天然规避多文档切换失控 bug。本工具不依赖完整版 acad.exe。
+  注：accoreconsole.exe 属于 AutoCAD 安装自带的组件（与 acad.exe 同目录），
+  只有「精简安装、剔除了 core console」的环境才会缺失。
 - 异常：单张打开/打印失败自动跳过并记录日志，不中断整批
 
 依赖：仅 Python 标准库（tkinter / ctypes / winreg / subprocess / queue / ...）
@@ -56,17 +58,12 @@ STATUS_FAIL = "FAIL"
 STATUS_TIMEOUT = "TIMEOUT"
 STATUS_CANCELLED = "CANCELLED"
 
-# 出图引擎
-ENGINE_ACCORECONSOLE = "accoreconsole"   # 无界面核心（优先，逐图单进程）
-ENGINE_ACAD = "acad"                      # 完整版（兜底，逐图单进程）
+# 出图引擎：只保留 accoreconsole（无界面核心，逐图单进程）
+ENGINE_ACCORECONSOLE = "accoreconsole"
 
-# accoreconsole 退出脚本与完整版 acad 退出脚本的应答差异：
-#   accoreconsole 用 _y（放弃修改退出），完整版 acad 用 _n（不保存退出）。
-#   参考 GitHub hwdemtv/batchplot-plugin：accoreconsole 下 _.quit _y。
-QUIT_ANSWER = {
-    ENGINE_ACCORECONSOLE: "_y",
-    ENGINE_ACAD: "_n",
-}
+# accoreconsole 退出脚本的应答：固定用 _y（放弃修改退出）。
+# 参考 GitHub hwdemtv/batchplot-plugin：accoreconsole 下 _.quit _y。
+QUIT_ANSWER = "_y"
 
 # 纸张方向 -> (-PLOT 命令用词, ActiveX PlotRotation 取值)
 # "自动"：根据图纸 Extents 实际宽高比动态判断，宽>高→横向，否则纵向。
@@ -297,46 +294,44 @@ def find_canonical_a4(printer_name):
 
 
 # ---------------------------------------------------------------------------
-# AutoCAD 程序定位
+# accoreconsole.exe 定位
 # ---------------------------------------------------------------------------
-def find_acad_exe():
-    """定位 acad.exe：先读注册表 App Paths，再通配 Autodesk 安装目录。"""
-    reg_path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\acad.exe"
+# 注册表 App Paths 键：acad.exe 的安装位置。这里仅作为「查找 accoreconsole 的
+# 路径线索」使用——accoreconsole.exe 与 acad.exe 同目录安装，本工具本身并不
+# 调用 acad.exe，也不存在 acad.exe 引擎。
+_ACAD_APP_PATH_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\acad.exe"
+
+
+def _read_acad_exe_hint():
+    """从注册表 App Paths\\acad.exe 读取 acad.exe 路径，仅作目录线索；失败返回 None。"""
     for access in (winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
                    winreg.KEY_READ | winreg.KEY_WOW64_32KEY,
                    winreg.KEY_READ):
         try:
-            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path, 0, access)
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _ACAD_APP_PATH_KEY, 0, access)
             val, _ = winreg.QueryValueEx(key, None)  # 默认值即 exe 完整路径
             winreg.CloseKey(key)
             if val and os.path.isfile(val):
                 return val
         except OSError:
             continue
-    # 回退：通配 Autodesk 安装目录，取最新版本
-    for pattern in (r"C:\Program Files\Autodesk\AutoCAD 20*\acad.exe",
-                    r"C:\Program Files (x86)\Autodesk\AutoCAD 20*\acad.exe"):
-        matches = sorted(glob.glob(pattern), reverse=True)
-        for p in matches:
-            if os.path.isfile(p):
-                return p
     return None
 
 
 def find_accoreconsole_exe():
-    """定位 accoreconsole.exe（AutoCAD 无界面核心，与 acad.exe 同目录）。
+    """定位 accoreconsole.exe（AutoCAD 无界面核心，与 acad.exe 同目录安装）。
 
-    优先从注册表 App Paths\\acad.exe 拿到 acad.exe 路径，取其同目录下的
-    accoreconsole.exe；回退到 Autodesk 安装目录通配（含 x86）。
-    精简版 / 个别版本可能没有 accoreconsole，返回 None 表示需回退 acad.exe。
+    1) 读注册表 App Paths\\acad.exe 拿安装目录，取其同目录下的 accoreconsole.exe；
+    2) 回退：通配 Autodesk 安装目录（含 x86），多版本时取最新。
+    返回 None 表示本机未安装 accoreconsole.exe（需安装 AutoCAD 完整组件）。
     """
-    # 1) 通过 acad.exe 路径反推同目录
-    acad = find_acad_exe()
-    if acad:
-        cand = os.path.join(os.path.dirname(acad), "accoreconsole.exe")
+    # 1) 通过 acad.exe 安装位置反推同目录（纯粹是找文件的线索）
+    hint = _read_acad_exe_hint()
+    if hint:
+        cand = os.path.join(os.path.dirname(hint), "accoreconsole.exe")
         if os.path.isfile(cand):
             return cand
-    # 2) 直接通配 Autodesk 安装目录（含 x86），取最新版本
+    # 2) 通配 Autodesk 安装目录（含 x86），取最新版本
     for pattern in (r"C:\Program Files\Autodesk\AutoCAD 20*\accoreconsole.exe",
                     r"C:\Program Files (x86)\Autodesk\AutoCAD 20*\accoreconsole.exe"):
         matches = sorted(glob.glob(pattern), reverse=True)
@@ -346,37 +341,25 @@ def find_accoreconsole_exe():
     return None
 
 
-def detect_engines():
-    """探测可用出图引擎，返回 (accoreconsole_path, acad_path)。
-
-    两个值都可能为 None；调用方优先用 accoreconsole，缺失则回退 acad.exe。
-    """
-    return find_accoreconsole_exe(), find_acad_exe()
-
-
 # ---------------------------------------------------------------------------
 # 出图脚本生成
 # ---------------------------------------------------------------------------
-def build_plot_script(printer, paper, orientation, style, sentinel,
-                      engine=ENGINE_ACAD):
-    """生成 -PLOT 出图脚本（单图单进程）。
+def build_plot_script(printer, paper, orientation, style, sentinel):
+    """生成 -PLOT 出图脚本（accoreconsole 单图单进程）。
 
     style："."（本色）或 "monochrome.ctb"（黑白）。
     sentinel：已转为正斜杠的 sentinel 文件路径。
     orientation：可为 "Landscape"/"Portrait"，或 "auto" 表示根据图纸 Extents
     宽高比动态决定（宽>高→横向，否则纵向）。
-    engine：出图引擎（ENGINE_ACCORECONSOLE / ENGINE_ACAD），决定结尾 quit 应答。
 
     统一采用 LISP (command "._-plot" ...) 形式调用，以便方向参数能引用变量。
+    结尾 quit 固定应答 _y（accoreconsole 放弃修改退出）。
     """
     # 方向：固定值时直接给字符串；自动时用 LISP 表达式按宽高比动态求值。
     if orientation == "auto":
         orient_expr = '(if (> _dx _dy) "Landscape" "Portrait")'
     else:
         orient_expr = '"%s"' % orientation
-
-    # accoreconsole 与 acad.exe 的 quit 应答不同，必须按引擎区分
-    quit_ans = QUIT_ANSWER.get(engine, "_n")
 
     lines = [
         "(vl-load-com)",
@@ -404,19 +387,18 @@ def build_plot_script(printer, paper, orientation, style, sentinel,
         '(setvar "ATTDIA" _sv_attdia)',
         '(setvar "FONTALT" _sv_fontalt)',
         '(setvar "BACKGROUNDPLOT" _sv_bgplot)',
-        '(command "._quit" "%s")' % quit_ans,
+        '(command "._quit" "%s")' % QUIT_ANSWER,
     ]
     return "\n".join(lines) + "\n"
 
 
-def build_activex_script(printer, paper, rotation, style, sentinel,
-                         engine=ENGINE_ACAD):
+def build_activex_script(printer, paper, rotation, style, sentinel):
     """生成备选的 ActiveX 出图脚本（-PLOT 路径失败时自动切换，单图单进程）。
 
     paper：规范介质名（CanonicalMediaName 期望规范名）。
     rotation：1=横向(ac90degrees)，0=纵向(ac0degrees)，-1=自动（按图纸宽高比）。
     style：""（本色，无样式表）或 "monochrome.ctb"（黑白）。
-    engine：出图引擎（ENGINE_ACCORECONSOLE / ENGINE_ACAD），决定结尾 quit 应答。
+    结尾 quit 固定应答 _y（accoreconsole 放弃修改退出）。
     """
     # 自动方向：rotation=-1 时，用 LISP 按 Extents 宽高比动态求值。
     if rotation == -1:
@@ -429,9 +411,6 @@ def build_activex_script(printer, paper, rotation, style, sentinel,
     else:
         rot_expr = "%d" % rotation
         pre_lines = []
-
-    # accoreconsole 与 acad.exe 的 quit 应答不同，必须按引擎区分
-    quit_ans = QUIT_ANSWER.get(engine, "_n")
 
     lines = [
         "(vl-load-com)",
@@ -459,14 +438,14 @@ def build_activex_script(printer, paper, rotation, style, sentinel,
         '(if (vl-catch-all-error-p result) (write-line "FAIL" f) (write-line "OK" f))',
         "(close f)",
         '(setvar "BACKGROUNDPLOT" _sv_bgplot)',
-        '(command "._quit" "%s")' % quit_ans,
+        '(command "._quit" "%s")' % QUIT_ANSWER,
     ]
     return "\n".join(lines) + "\n"
 
 
 # 注：原「单次启动、脚本内多文档顺序打印」的 build_batch_script() 已移除。
-# accoreconsole 与 acad.exe 现在统一走「逐图单进程」的 plot_one() / plot_many()
-# 路径，从根本上规避 vla-put-activedocument 多文档切换失控的 bug。
+# 现统一走「逐图单进程」的 plot_one() / plot_many() 路径，从根本上规避
+# vla-put-activedocument 多文档切换失控的 bug。
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +458,7 @@ def write_scr(text, path):
 
 
 def get_short_path(long_path):
-    """取 8.3 短路径，避免命令行参数含空格时 AutoCAD /b 解析出错。"""
+    """取 8.3 短路径，避免命令行参数含空格时 accoreconsole /i 解析出错。"""
     try:
         buf = ctypes.create_unicode_buffer(1024)
         n = _kernel32.GetShortPathNameW(long_path, buf, 1024)
@@ -545,13 +524,12 @@ def write_results_csv(results):
 _counter = itertools.count(1)
 
 
-def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_paper,
+def plot_one(accore_exe, dwg_path, printer_name, paper_name, canonical_paper,
              orientation, rotation, monochrome, use_activex=False,
-             timeout=120, cancel_event=None, log=None):
-    """启动一个独立进程（accoreconsole / acad.exe）完成单张图纸出图。
+             timeout=60, cancel_event=None, log=None):
+    """启动一个独立 accoreconsole 进程完成单张图纸出图。
 
-    单图单进程，跑完退出；accoreconsole 用 /i 打开图纸、/s 跑脚本，
-    acad.exe 用「图纸路径 + /b 脚本」。逐图单进程天然规避多文档切换 bug。
+    单图单进程，跑完退出；用 /i 打开图纸、/s 跑脚本。
 
     返回 (status, elapsed, reason)。
     状态判定：
@@ -562,7 +540,7 @@ def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_p
       - 超时 / 用户取消                        -> TIMEOUT / CANCELLED
     """
     n = next(_counter)
-    # 脚本必须写到一个「无空格、纯 ASCII」的固定目录，并直接用完整路径传给 /s 或 /b。
+    # 脚本必须写到一个「无空格、纯 ASCII」的固定目录，并直接用完整路径传给 /s。
     # 若用 8.3 短路径（如 CADBAT~1.SCR），AutoCAD 会在其后再补一次 .scr 扩展名，
     # 导致找不到文件（报 CADBAT~1.SCR.scr）。这里优先用 C:\Windows\Temp。
     scr_dir = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Temp")
@@ -582,11 +560,11 @@ def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_p
     auto_orient = (rotation == -1)
     if use_activex:
         script = build_activex_script(printer_name, canonical_paper, rotation,
-                                      activex_style, sentinel_lisp, engine)
+                                      activex_style, sentinel_lisp)
     else:
         script = build_plot_script(printer_name, paper_name,
                                    "auto" if auto_orient else orientation,
-                                   style, sentinel_lisp, engine)
+                                   style, sentinel_lisp)
 
     try:
         write_scr(script, scr_path)
@@ -597,13 +575,9 @@ def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_p
     # 脚本路径直接传完整路径（脚本目录已保证无空格/纯 ASCII），
     # 不再转短路径，避免 AutoCAD 二次补 .scr 扩展名导致找不到文件。
     scr_arg = scr_path
-    engine_basename = os.path.basename(engine_exe)
-    if engine == ENGINE_ACCORECONSOLE:
-        # accoreconsole 标准用法：/i 打开图纸、/s 跑脚本（单图单进程）
-        cmd = [engine_exe, "/i", dwg_short, "/s", scr_arg]
-    else:
-        # 完整版 acad.exe：图纸路径 + /b 脚本
-        cmd = [engine_exe, dwg_short, "/b", scr_arg]
+    exe_basename = os.path.basename(accore_exe)
+    # accoreconsole 标准用法：/i 打开图纸、/s 跑脚本（单图单进程）
+    cmd = [accore_exe, "/i", dwg_short, "/s", scr_arg]
     if log:
         log("    执行：%s" % " ".join(cmd))
 
@@ -617,7 +591,7 @@ def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_p
         )
     except OSError as e:
         _safe_remove(scr_path)
-        return STATUS_FAIL, 0.0, "启动 %s 失败：%s" % (engine_basename, e)
+        return STATUS_FAIL, 0.0, "启动 %s 失败：%s" % (exe_basename, e)
 
     deadline = start + timeout
     rc = None
@@ -647,7 +621,7 @@ def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_p
     status = STATUS_FAIL
     reason = ""
     if rc != 0:
-        reason = "%s 返回码 %d" % (engine_basename, rc)
+        reason = "%s 返回码 %d" % (exe_basename, rc)
     else:
         content = read_text(sentinel)
         if content == "OK":
@@ -663,19 +637,18 @@ def plot_one(engine, engine_exe, dwg_path, printer_name, paper_name, canonical_p
 
 
 # ---------------------------------------------------------------------------
-# 逐图单进程批量出图（accoreconsole / acad.exe 通用）
+# 逐图单进程批量出图（accoreconsole）
 # ---------------------------------------------------------------------------
-def plot_many(engine, engine_exe, dwg_files, printer_name, paper_name,
+def plot_many(accore_exe, dwg_files, printer_name, paper_name,
               canonical_paper, orientation, rotation, monochrome,
-              use_activex=False, per_dwg_timeout=120, cancel_event=None,
+              use_activex=False, per_dwg_timeout=60, cancel_event=None,
               log=None, progress_cb=None):
-    """逐图单进程出图：每个 .dwg 起一个独立进程，跑完退出再下一个。
+    """逐图单进程出图：每个 .dwg 起一个独立 accoreconsole 进程，跑完退出再下一个。
 
     返回 (results, aborted)。
       - results: [(basename, status, elapsed_str, reason), ...]，与 dwg_files 同序
       - aborted : 是否因用户取消而中止
 
-    引擎由 engine / engine_exe 指定（ENGINE_ACCORECONSOLE 或 ENGINE_ACAD）。
     逐图单进程天然规避 vla-put-activedocument 多文档切换 bug。
     """
     total = len(dwg_files)
@@ -690,7 +663,7 @@ def plot_many(engine, engine_exe, dwg_files, printer_name, paper_name,
             break
         name = os.path.basename(dwg)
         status, elapsed, reason = plot_one(
-            engine, engine_exe, dwg, printer_name, paper_name, canonical_paper,
+            accore_exe, dwg, printer_name, paper_name, canonical_paper,
             orientation, rotation, monochrome, use_activex=use_activex,
             timeout=per_dwg_timeout, cancel_event=cancel_event, log=log)
         if progress_cb is not None:
@@ -718,14 +691,13 @@ def plot_many(engine, engine_exe, dwg_files, printer_name, paper_name,
 class BatchRunner(threading.Thread):
     """后台批量打印线程：逐图单进程出图，失败跳过不中断整批。"""
 
-    def __init__(self, queue_, log, engine, engine_exe, printer_name, paper_name,
+    def __init__(self, queue_, log, accore_exe, printer_name, paper_name,
                  canonical_paper, orientation, rotation, monochrome,
-                 use_activex, dwg_files, timeout=120):
+                 use_activex, dwg_files, timeout=60):
         super().__init__(daemon=True)
         self.queue = queue_
         self.log = log
-        self.engine = engine
-        self.engine_exe = engine_exe
+        self.accore_exe = accore_exe
         self.printer_name = printer_name
         self.paper_name = paper_name
         self.canonical_paper = canonical_paper
@@ -747,7 +719,7 @@ class BatchRunner(threading.Thread):
         total = len(self.dwg_files)
         mode = "ActiveX" if self.use_activex else "-PLOT"
         orient_label = "自动" if self.rotation == -1 else self.orientation
-        engine_label = os.path.basename(self.engine_exe) or self.engine
+        engine_label = os.path.basename(self.accore_exe) or ENGINE_ACCORECONSOLE
         self.log("=== 批量打印开始，共 %d 个文件（引擎：%s，逐图单进程）===" %
                  (total, engine_label))
         self.log("打印机：%s | A4 纸张：%s | 方向：%s | %s | 出图路径：%s" %
@@ -755,8 +727,7 @@ class BatchRunner(threading.Thread):
                   "黑白" if self.monochrome else "彩色", mode))
 
         results, aborted = plot_many(
-            engine=self.engine,
-            engine_exe=self.engine_exe,
+            accore_exe=self.accore_exe,
             dwg_files=self.dwg_files,
             printer_name=self.printer_name,
             paper_name=self.paper_name,
@@ -805,17 +776,14 @@ class App:
         self._build_ui()
         self._setup_logging()
 
-        accore, acad = detect_engines()
+        accore = find_accoreconsole_exe()
         self.accore_var.set(accore or "")
-        self.acad_var.set(acad or "")
         if accore:
             self.log("自动检测到 accoreconsole.exe（无界面核心）：%s" % accore)
         else:
-            self.log("未检测到 accoreconsole.exe（部分精简版可能不带），将回退 acad.exe")
-        if acad:
-            self.log("自动检测到 acad.exe（完整版兜底）：%s" % acad)
-        else:
-            self.log("未检测到 acad.exe，请通过“浏览”手动指定")
+            self.log("未检测到 accoreconsole.exe，请通过“浏览”手动指定；"
+                     "若本机未安装 AutoCAD 请先安装（本工具只用 accoreconsole，"
+                     "不支持 acad.exe）")
 
         self._refresh_printers()
         self.root.after(100, self._poll_queue)
@@ -911,7 +879,7 @@ class App:
     # ---- UI 构建 ----
     def _build_ui(self):
         self.root.title("AutoCAD 图纸批量打印工具（A4 / Extents / Fit / accoreconsole）")
-        self.root.geometry("840x720")
+        self.root.geometry("840x660")
         pad = {"padx": 6, "pady": 4}
         frm = ttk.Frame(self.root, padding=10)
         frm.pack(fill="both", expand=True)
@@ -936,24 +904,13 @@ class App:
         ttk.Checkbutton(frm, text="黑白打印（monochrome.ctb）", variable=self.mono_var)\
             .grid(row=2, column=2, sticky="w", **pad)
 
-        ttk.Label(frm, text="打印引擎：").grid(row=3, column=0, sticky="e", **pad)
-        self.engine_var = tk.StringVar(value="自动（accoreconsole 优先）")
-        ttk.Combobox(frm, textvariable=self.engine_var, state="readonly", width=24,
-                     values=["自动（accoreconsole 优先）", "accoreconsole.exe", "acad.exe"])\
-            .grid(row=3, column=1, sticky="w", **pad)
-
-        ttk.Label(frm, text="accoreconsole.exe：").grid(row=4, column=0, sticky="e", **pad)
+        ttk.Label(frm, text="accoreconsole.exe：").grid(row=3, column=0, sticky="e", **pad)
         self.accore_var = tk.StringVar()
-        ttk.Entry(frm, textvariable=self.accore_var).grid(row=4, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览…", command=self._pick_accore).grid(row=4, column=3, **pad)
-
-        ttk.Label(frm, text="acad.exe（兜底）：").grid(row=5, column=0, sticky="e", **pad)
-        self.acad_var = tk.StringVar()
-        ttk.Entry(frm, textvariable=self.acad_var).grid(row=5, column=1, columnspan=2, sticky="ew", **pad)
-        ttk.Button(frm, text="浏览…", command=self._pick_acad).grid(row=5, column=3, **pad)
+        ttk.Entry(frm, textvariable=self.accore_var).grid(row=3, column=1, columnspan=2, sticky="ew", **pad)
+        ttk.Button(frm, text="浏览…", command=self._pick_accore).grid(row=3, column=3, **pad)
 
         btns = ttk.Frame(frm)
-        btns.grid(row=6, column=0, columnspan=4, sticky="w", **pad)
+        btns.grid(row=4, column=0, columnspan=4, sticky="w", **pad)
         self.btn_test = ttk.Button(btns, text="测试打印", command=self._test_print)
         self.btn_test.pack(side="left", padx=4)
         self.btn_start = ttk.Button(btns, text="开始打印", command=self._start_batch)
@@ -964,16 +921,16 @@ class App:
         self.btn_open.pack(side="left", padx=4)
 
         self.progress = ttk.Progressbar(frm, mode="determinate")
-        self.progress.grid(row=7, column=0, columnspan=4, sticky="ew", **pad)
+        self.progress.grid(row=5, column=0, columnspan=4, sticky="ew", **pad)
         self.status_var = tk.StringVar(value="就绪")
-        ttk.Label(frm, textvariable=self.status_var).grid(row=8, column=0, columnspan=4, sticky="w", **pad)
+        ttk.Label(frm, textvariable=self.status_var).grid(row=6, column=0, columnspan=4, sticky="w", **pad)
 
         self.log_text = scrolledtext.ScrolledText(frm, height=18, state="disabled", wrap="word")
-        self.log_text.grid(row=9, column=0, columnspan=4, sticky="nsew", **pad)
+        self.log_text.grid(row=7, column=0, columnspan=4, sticky="nsew", **pad)
 
         frm.columnconfigure(1, weight=1)
         frm.columnconfigure(2, weight=1)
-        frm.rowconfigure(9, weight=1)
+        frm.rowconfigure(7, weight=1)
 
     # ---- 日志 ----
     def _setup_logging(self):
@@ -1008,13 +965,6 @@ class App:
         if f:
             self.accore_var.set(f)
             self.log("已指定 accoreconsole.exe：%s" % f)
-
-    def _pick_acad(self):
-        f = filedialog.askopenfilename(title="选择 acad.exe",
-                                       filetypes=[("acad.exe", "acad.exe"), ("所有文件", "*.*")])
-        if f:
-            self.acad_var.set(f)
-            self.log("已指定 acad.exe（兜底）：%s" % f)
 
     def _refresh_printers(self):
         self.log("正在枚举打印机（含网络打印机）…")
@@ -1065,37 +1015,31 @@ class App:
         return ""
 
     def _resolve_engine(self):
-        """按 UI 选择解析实际出图引擎，返回 (engine, engine_exe) 或 (None, None)。
+        """解析 accoreconsole.exe 路径；不可用返回 None。
 
-        - "自动（accoreconsole 优先）"：优先 accoreconsole，找不到回退 acad.exe
-        - "accoreconsole.exe"：仅用 accoreconsole，无效时回退 acad.exe 并日志说明
-        - "acad.exe"：仅用 acad.exe
+        本工具只有 accoreconsole 一个引擎，没有 acad.exe 兜底。路径无效时
+        记日志并弹窗提示（提示用户安装 AutoCAD 或手动指定），由调用方中止任务。
         """
-        choice = self.engine_var.get()
         accore = self.accore_var.get().strip()
-        acad = self.acad_var.get().strip()
-        accore_ok = bool(accore) and os.path.isfile(accore)
-        acad_ok = bool(acad) and os.path.isfile(acad)
-
-        if choice == "accoreconsole.exe":
-            if accore_ok:
-                return ENGINE_ACCORECONSOLE, accore
-            self.log("警告：accoreconsole.exe 路径无效，回退到 acad.exe")
-            if acad_ok:
-                return ENGINE_ACAD, acad
-            return None, None
-        if choice == "acad.exe":
-            if acad_ok:
-                return ENGINE_ACAD, acad
-            self.log("警告：acad.exe 路径无效")
-            return None, None
-        # 自动（accoreconsole 优先）
-        if accore_ok:
-            return ENGINE_ACCORECONSOLE, accore
-        if acad_ok:
-            self.log("未找到 accoreconsole.exe，自动回退到 acad.exe（完整版）")
-            return ENGINE_ACAD, acad
-        return None, None
+        if accore and os.path.isfile(accore):
+            return accore
+        if not accore:
+            self.log("错误：accoreconsole.exe 路径为空，未指定出图引擎")
+            messagebox.showerror(
+                "缺少 accoreconsole.exe",
+                "未找到 accoreconsole.exe。\n\n"
+                "本工具依赖 AutoCAD 自带的 accoreconsole.exe（无界面核心），"
+                "没有 acad.exe 兜底路径。\n\n"
+                "请安装 AutoCAD（完整安装会自带该组件），或点击“浏览…”"
+                "手动指定 accoreconsole.exe 的完整路径。")
+        else:
+            self.log("错误：accoreconsole.exe 路径无效：%s" % accore)
+            messagebox.showerror(
+                "accoreconsole.exe 无效",
+                "指定的 accoreconsole.exe 不存在：\n%s\n\n"
+                "本工具没有 acad.exe 兜底路径，请重新指定有效路径，"
+                "或安装 AutoCAD 后点击“浏览…”选择。" % accore)
+        return None
 
     def _validate_basic(self):
         # 只校验打印机与纸张；引擎校验由调用方 _resolve_engine 完成
@@ -1116,9 +1060,8 @@ class App:
         if self.runner and self.runner.is_alive():
             messagebox.showinfo("提示", "已有打印任务在运行")
             return
-        engine, engine_exe = self._resolve_engine()
-        if not engine or not engine_exe:
-            messagebox.showerror("错误", "未找到可用的出图引擎（accoreconsole.exe / acad.exe），请浏览指定有效路径")
+        accore_exe = self._resolve_engine()
+        if not accore_exe:
             return
         if not self._validate_basic():
             return
@@ -1137,13 +1080,12 @@ class App:
         self.progress["value"] = 0
         self.progress["maximum"] = len(dwgs)
         orientation, rotation = ORIENT_MAP[self.orient_var.get()]
-        # accoreconsole 比 acad.exe 快，单图超时给短一些
-        timeout = 60 if engine == ENGINE_ACCORECONSOLE else 120
+        # accoreconsole 单图超时统一 60 秒
+        timeout = 60
         self.runner = BatchRunner(
             queue_=self.queue,
             log=self.log,
-            engine=engine,
-            engine_exe=engine_exe,
+            accore_exe=accore_exe,
             printer_name=self.printer_var.get(),
             paper_name=self.locale_paper,
             canonical_paper=self.canonical_paper or self.locale_paper,
@@ -1165,9 +1107,8 @@ class App:
         if self.runner and self.runner.is_alive():
             messagebox.showinfo("提示", "已有任务在运行")
             return
-        engine, engine_exe = self._resolve_engine()
-        if not engine or not engine_exe:
-            messagebox.showerror("错误", "未找到可用的出图引擎（accoreconsole.exe / acad.exe），请浏览指定有效路径")
+        accore_exe = self._resolve_engine()
+        if not accore_exe:
             return
         if not self._validate_basic():
             return
@@ -1177,7 +1118,7 @@ class App:
         self._set_running(True)
         orientation, rotation = ORIENT_MAP[self.orient_var.get()]
         t = threading.Thread(target=self._test_worker,
-                             args=(dwg, orientation, rotation, engine, engine_exe), daemon=True)
+                             args=(dwg, orientation, rotation, accore_exe), daemon=True)
         t.start()
 
     def _pick_test_dwg(self):
@@ -1190,18 +1131,18 @@ class App:
                                        filetypes=[("AutoCAD 图纸", "*.dwg"), ("所有文件", "*.*")])
         return f or None
 
-    def _test_worker(self, dwg, orientation, rotation, engine, engine_exe):
+    def _test_worker(self, dwg, orientation, rotation, accore_exe):
         printer = self.printer_var.get()
         paper = self.locale_paper
         canonical = self.canonical_paper or self.locale_paper
         mono = self.mono_var.get()
-        timeout = 60 if engine == ENGINE_ACCORECONSOLE else 120
-        engine_label = os.path.basename(engine_exe)
+        timeout = 60
+        engine_label = os.path.basename(accore_exe)
 
         self.log("=== 测试打印开始（引擎：%s，-PLOT 路径）：%s ===" %
                  (engine_label, os.path.basename(dwg)))
         status, elapsed, reason = plot_one(
-            engine, engine_exe, dwg, printer, paper, canonical, orientation, rotation, mono,
+            accore_exe, dwg, printer, paper, canonical, orientation, rotation, mono,
             use_activex=False, timeout=timeout, cancel_event=None, log=self.log)
         if status == STATUS_OK:
             self.log("测试打印成功（-PLOT 路径，%.1fs）" % elapsed)
@@ -1210,7 +1151,7 @@ class App:
 
         self.log("-PLOT 路径失败：%s，自动切换到 ActiveX 路径重试…" % reason)
         status2, elapsed2, reason2 = plot_one(
-            engine, engine_exe, dwg, printer, paper, canonical, orientation, rotation, mono,
+            accore_exe, dwg, printer, paper, canonical, orientation, rotation, mono,
             use_activex=True, timeout=timeout, cancel_event=None, log=self.log)
         if status2 == STATUS_OK:
             self.log("ActiveX 路径测试成功（%.1fs），后续批量将使用 ActiveX 路径" % elapsed2)
@@ -1285,7 +1226,7 @@ class App:
 
 
 def selftest():
-    """本地自测（不真连 AutoCAD）：验证单图脚本结构、引擎 quit 差异与进度行解析。
+    """本地自测（不真连 AutoCAD）：验证单图脚本结构、quit 固定应答与引擎探测。
 
     用法：python cad_batch_print.py --selftest
     """
@@ -1293,20 +1234,17 @@ def selftest():
     ok = True
 
     print("=" * 72)
-    print("自测 1/3：单图 -PLOT 脚本（accoreconsole / acad 引擎差异）")
+    print("自测 1/3：单图 -PLOT 脚本（accoreconsole，quit 固定 _y）")
     print("=" * 72)
     script_acc = build_plot_script("Test Printer", "A4", "auto",
-                                   "monochrome.ctb", sentinel, ENGINE_ACCORECONSOLE)
-    script_acad = build_plot_script("Test Printer", "A4", "auto",
-                                    "monochrome.ctb", sentinel, ENGINE_ACAD)
+                                   "monochrome.ctb", sentinel)
     print(script_acc)
     checks = [
         ("vl-load-com", "(vl-load-com)" in script_acc),
-        ("accoreconsole 含 -PLOT", "._-plot" in script_acc),
-        ("accoreconsole quit 用 _y", '(command "._quit" "_y")' in script_acc),
-        ("accoreconsole 无 _n quit", '(command "._quit" "_n")' not in script_acc),
-        ("acad quit 用 _n", '(command "._quit" "_n")' in script_acad),
-        ("acad 无 _y quit", '(command "._quit" "_y")' not in script_acad),
+        ("含 -PLOT", "._-plot" in script_acc),
+        ("quit 固定应答 _y", '(command "._quit" "_y")' in script_acc),
+        ("无 _n quit 应答", '(command "._quit" "_n")' not in script_acc),
+        ("QUIT_ANSWER 常量为 _y", QUIT_ANSWER == "_y"),
         ("-PLOT 应答序列完整", all(k in script_acc for k in
            ("._-plot", "_Extents", "_Fit", "_Center", "_Millimeters", "_As"))),
         ("自动方向表达式", '(if (> _dx _dy) "Landscape" "Portrait")' in script_acc),
@@ -1321,33 +1259,47 @@ def selftest():
     print("自测 2/3：单图 ActiveX 脚本")
     print("=" * 72)
     script_ax = build_activex_script("Test Printer", "A4", -1,
-                                     "monochrome.ctb", sentinel, ENGINE_ACCORECONSOLE)
+                                     "monochrome.ctb", sentinel)
     ax_checks = [
         ("ActiveX 用 vla-PlotToDevice", "vla-PlotToDevice" in script_ax),
         ("ActiveX 不用 -PLOT", "._-plot" not in script_ax),
         ("ActiveX 设 CanonicalMediaName", "vla-put-CanonicalMediaName" in script_ax),
         ("ActiveX 写 FAIL/OK sentinel", "vl-catch-all-error-p result" in script_ax),
-        ("ActiveX accoreconsole quit 用 _y", '(command "._quit" "_y")' in script_ax),
+        ("ActiveX quit 固定应答 _y", '(command "._quit" "_y")' in script_ax),
     ]
     for name, passed in ax_checks:
         print("  [%s] %s" % ("PASS" if passed else "FAIL", name))
         ok = ok and passed
 
     print("=" * 72)
-    print("自测 3/3：引擎探测与 quit 应答映射")
+    print("自测 3/3：accoreconsole 探测与单一引擎校验")
     print("=" * 72)
     accore = find_accoreconsole_exe()
-    acad = find_acad_exe()
     print("  accoreconsole.exe = %r" % accore)
-    print("  acad.exe          = %r" % acad)
     # 探测函数不抛异常即可通过；本机是否安装 AutoCAD 不影响自测结论
-    ok = ok and isinstance(accore, (str, type(None))) and isinstance(acad, (str, type(None)))
+    ok = ok and isinstance(accore, (str, type(None)))
 
-    quit_checks = [
-        ("accoreconsole quit 应答为 _y", QUIT_ANSWER.get(ENGINE_ACCORECONSOLE) == "_y"),
-        ("acad quit 应答为 _n", QUIT_ANSWER.get(ENGINE_ACAD) == "_n"),
+    engine_consts = sorted(k for k in globals() if k.startswith("ENGINE_"))
+    finder_funcs = sorted(k for k in globals() if k.startswith("find_"))
+    print("  引擎常量：%s" % engine_consts)
+    print("  定位函数：%s" % finder_funcs)
+    single_checks = [
+        ("quit 应答固定为 _y", QUIT_ANSWER == "_y"),
+        ("引擎常量只剩 accoreconsole", engine_consts == ["ENGINE_ACCORECONSOLE"]),
+        ("定位函数只剩 accoreconsole / A4 三个",
+         finder_funcs == ["find_a4_paper", "find_accoreconsole_exe", "find_canonical_a4"]),
+        ("plot_one 无引擎参数",
+         "engine" not in plot_one.__code__.co_varnames[:plot_one.__code__.co_argcount]),
+        ("plot_many 无引擎参数",
+         "engine" not in plot_many.__code__.co_varnames[:plot_many.__code__.co_argcount]),
+        ("build_plot_script 无引擎参数",
+         "engine" not in build_plot_script.__code__.co_varnames[
+             :build_plot_script.__code__.co_argcount]),
+        ("build_activex_script 无引擎参数",
+         "engine" not in build_activex_script.__code__.co_varnames[
+             :build_activex_script.__code__.co_argcount]),
     ]
-    for name, passed in quit_checks:
+    for name, passed in single_checks:
         print("  [%s] %s" % ("PASS" if passed else "FAIL", name))
         ok = ok and passed
 

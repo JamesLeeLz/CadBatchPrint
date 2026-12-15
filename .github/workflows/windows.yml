@@ -1,0 +1,33 @@
+name: Build Windows desktop
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - 'core/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'Build.cmd'
+      - '.github/workflows/windows.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select MSVC stable
+        run: rustup update stable-x86_64-pc-windows-msvc && rustup default stable-x86_64-pc-windows-msvc
+      - name: Test core and build GPUI
+        shell: cmd
+        run: call Build.cmd ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CadBatchPrint-Windows-x64
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            README.md
+            LICENSE
+            Cargo.lock

@@ -1,8 +1,8 @@
-# CadBatchPrint 2.0
+# CadBatchPrint 2.1
 
-Windows 上的 AutoCAD 图纸批量打印工具。选择一个文件夹和一台打印机，即可按文件名顺序将当前目录的 DWG 打印到 A4 纸上。每张图使用独立的 AutoCAD Core Console 进程，无需切换已打开的 AutoCAD 文档。
+Windows 上的 AutoCAD 图纸批量打印工具。选择一个文件夹和一台打印机，即可按文件名自然顺序将当前目录的 DWG 打印到 A4 纸上。每张图使用独立的 AutoCAD Core Console 进程，无需切换已打开的 AutoCAD 文档。
 
-**[下载 Windows x64 版](https://github.com/JamesLeeLz/CadBatchPrint/releases/download/v2.0/CadBatchPrint-v2.0-Windows-x64.zip)** · [版本记录](https://github.com/JamesLeeLz/CadBatchPrint/releases)
+**[下载已发布的 Windows x64 版（v2.0）](https://github.com/JamesLeeLz/CadBatchPrint/releases/download/v2.0/CadBatchPrint-v2.0-Windows-x64.zip)** · [版本记录](https://github.com/JamesLeeLz/CadBatchPrint/releases)
 
 ## 使用方法
 
@@ -14,6 +14,10 @@ Windows 上的 AutoCAD 图纸批量打印工具。选择一个文件夹和一台
 4. 选择自动、横向或纵向，以及黑白或彩色。默认自动方向、黑白。使用模型空间、范围、布满图纸、居中。黑白模式需要 `monochrome.ctb`。
 5. 先点“测试打印”，检查第一张的实际输出。队列为空时可单独选择一张 DWG 试打。
 6. 点“开始打印”，核对重新扫描后的张数和目标设备，再确认。批量包括试打过的第一张。
+
+## 2.1 更新
+
+- 桌面端和命令行按文件名中的数字大小排列图纸，打印顺序为 `2.dwg`、`20.dwg`、`100.dwg`。多段编号也会逐段比较，例如 `图2-3.dwg` 排在 `图2-10.dwg` 前面。
 
 ## 2.0 更新
 

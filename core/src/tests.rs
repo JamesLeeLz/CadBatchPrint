@@ -20,7 +20,9 @@ fn job() -> Job {
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let p = env::temp_dir().join(format!("cad-test-{}", process::id()));
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let p = env::temp_dir().join(format!("cad-test-{}-{id}", process::id()));
         fs::create_dir(&p).unwrap();
         Self(p)
     }
@@ -37,7 +39,19 @@ fn scripts() {
 #[test]
 fn sorted_flat_scan() {
     let t = Temp::new();
-    for file in ["b.DWG", "a.dwg", "c.dxf", "中文.dwG", "1.dwg.bak"] {
+    for file in [
+        "b.DWG",
+        "a.dwg",
+        "c.dxf",
+        "中文.dwG",
+        "1.dwg.bak",
+        "100.dwg",
+        "20.dwg",
+        "2.dwg",
+        "图10-1.dwg",
+        "图2-10.dwg",
+        "图2-3.dwg",
+    ] {
         fs::write(t.0.join(file), "").unwrap()
     }
     fs::create_dir(t.0.join("folder.dwg")).unwrap();
@@ -48,7 +62,17 @@ fn sorted_flat_scan() {
             .iter()
             .map(|p| name(p))
             .collect::<Vec<_>>(),
-        ["a.dwg", "b.DWG", "中文.dwG"]
+        [
+            "2.dwg",
+            "20.dwg",
+            "100.dwg",
+            "a.dwg",
+            "b.DWG",
+            "中文.dwG",
+            "图2-3.dwg",
+            "图2-10.dwg",
+            "图10-1.dwg"
+        ]
     );
 }
 #[test]

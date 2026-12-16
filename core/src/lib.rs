@@ -141,6 +141,36 @@ impl Summary {
 pub fn dwg(p: &Path) -> bool {
     p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dwg")) && p.is_file()
 }
+fn natural_cmp(mut a: &[u8], mut b: &[u8]) -> std::cmp::Ordering {
+    // Compare significant digits directly so even very long drawing IDs work.
+    fn number<'a>(s: &mut &'a [u8]) -> &'a [u8] {
+        let len = s.iter().take_while(|c| c.is_ascii_digit()).count();
+        let (digits, rest) = s.split_at(len);
+        *s = rest;
+        let zeros = digits.iter().take_while(|&&c| c == b'0').count();
+        &digits[zeros..]
+    }
+
+    let original = (a, b);
+    while let (Some(&x), Some(&y)) = (a.first(), b.first()) {
+        let order = if x.is_ascii_digit() && y.is_ascii_digit() {
+            let left = number(&mut a);
+            let right = number(&mut b);
+            left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+        } else {
+            a = &a[1..];
+            b = &b[1..];
+            x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase())
+        };
+        if !order.is_eq() {
+            return order;
+        }
+    }
+    a.len()
+        .cmp(&b.len())
+        .then_with(|| original.0.cmp(original.1))
+}
+
 pub fn scan(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -149,7 +179,12 @@ pub fn scan(dir: &Path) -> io::Result<Vec<PathBuf>> {
             paths.push(p)
         }
     }
-    paths.sort();
+    paths.sort_by(|a, b| {
+        natural_cmp(
+            a.file_name().unwrap().as_encoded_bytes(),
+            b.file_name().unwrap().as_encoded_bytes(),
+        )
+    });
     Ok(paths)
 }
 pub fn name(path: &Path) -> String {

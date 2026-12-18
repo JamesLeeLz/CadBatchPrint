@@ -1,10 +1,19 @@
-# CadBatchPrint 2.1
+# CadBatchPrint 2.2
 
-Windows 上的 AutoCAD 图纸批量打印工具。选择 DWG 文件或文件夹和一台打印机，即可按文件名自然顺序将队列中的图纸 打印到 A4 纸上。每张图使用独立的 AutoCAD Core Console 进程，无需切换已打开的 AutoCAD 文档。
+在 Windows 上批量打印 AutoCAD 图纸。可单选、多选 DWG，也可加载整个文件夹。程序按文件名自然排序，将图纸逐张打印到 A4 纸上，无需切换已打开的 AutoCAD 文档。
 
-**[下载已发布的 Windows x64 版（v2.1）](https://github.com/JamesLeeLz/CadBatchPrint/releases/download/v2.1/CadBatchPrint-v2.1-Windows-x64.zip)** · [版本记录](https://github.com/JamesLeeLz/CadBatchPrint/releases)
+**[下载 Windows x64 版（v2.1）](https://github.com/JamesLeeLz/CadBatchPrint/releases/download/v2.1/CadBatchPrint-v2.1-Windows-x64.zip)** · [版本记录](https://github.com/JamesLeeLz/CadBatchPrint/releases)
 
-> 以下文件多选功能需从本源码包构建，已发布的 v2.1 安装包尚未包含此改动。
+> 文件多选需要 v2.2。使用 v2.1 时，拖入单张图纸会加载整个文件夹。
+
+## 选择图纸
+
+| 操作 | 加入队列的图纸 | 开始打印时 |
+| --- | --- | --- |
+| 点“选择文件”，或拖入一张或多张 DWG | 仅选中的文件，相同路径只保留一次 | 只打印队列中的图纸 |
+| 点“选择文件夹”，或拖入一个文件夹 | 当前目录的全部 DWG，不含子目录 | 重新扫描该目录 |
+
+每次成功选择都会替换原队列。请分开拖入文件和文件夹，混合拖入会保留原队列。
 
 ## 使用方法
 
@@ -12,10 +21,15 @@ Windows 上的 AutoCAD 图纸批量打印工具。选择 DWG 文件或文件夹�
 
 1. 解压整个 ZIP，双击 `CadBatchPrint.exe`。如果未自动找到 AutoCAD 核心程序，点“浏览”选择安装目录中的 `accoreconsole.exe`。
 2. 选择打印机并检查 A4 纸张状态。找不到设备时点击“刷新”。
-3. 点击“选择文件”或拖入一张或多张 DWG，只将选中的图纸放入队列。点击“选择文件夹”或单独拖入一个文件夹，加载该目录全部 DWG，不进入子目录。每次成功选择都会替换原队列。
+3. 选择图纸，核对队列中的文件名和张数。
 4. 选择自动、横向或纵向，以及黑白或彩色。默认自动方向、黑白。使用模型空间、范围、布满图纸、居中。黑白模式需要 `monochrome.ctb`。
 5. 先点“测试打印”，检查第一张的实际输出。队列为空时可单独选择一张 DWG 试打。
-6. 点“开始打印”，核对张数和目标设备。仅文件夹模式会重新扫描目录，文件模式只打印已选图纸，再确认。批量包括试打过的第一张。
+6. 点“开始打印”，核对图纸来源、张数和打印机后确认。批量打印会包含试打过的第一张。
+
+## 2.2 更新
+
+- 新增“选择文件”，支持单选、多选和拖入多张 DWG。修复拖入一张图纸却把整个目录加入队列的问题。
+- 文件模式下，开始打印时不会加入同目录下的其他图纸。文件夹模式仍会在确认前刷新目录。
 
 ## 2.1 更新
 

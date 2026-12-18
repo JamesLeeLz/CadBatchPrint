@@ -198,13 +198,14 @@ impl View {
         }
         let prompt = match kind {
             Pick::Folder => "选择图纸文件夹",
+            Pick::Files => "选择 DWG 文件（可多选）",
             Pick::Single => "选择测试 DWG",
             Pick::Engine => "选择 accoreconsole.exe",
         };
         let result = cx.prompt_for_paths(PathPromptOptions {
             files: kind != Pick::Folder,
             directories: kind == Pick::Folder,
-            multiple: false,
+            multiple: kind == Pick::Files,
             prompt: Some(prompt.into()),
         });
         self.state.busy = Busy::Picking;
@@ -213,11 +214,7 @@ impl View {
             let _ = this.update(cx, |v, cx| {
                 v.state.busy = Busy::Idle;
                 match selection {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(path) = paths.into_iter().next() {
-                            v.state.picked(kind, path)
-                        }
-                    }
+                    Ok(Ok(Some(paths))) => v.state.picked(kind, paths),
                     Ok(Ok(None)) => {}
                     Ok(Err(e)) => v.state.note(format!("选择路径失败  {e}")),
                     Err(_) => v.state.note("文件选择窗口已关闭"),
@@ -251,13 +248,7 @@ impl View {
             }
             Action::Start => d.start(),
             Action::Stop => d.stop(),
-            Action::Batch if d.editable() => {
-                if let Some(folder) = d.folder.clone() {
-                    d.scan_folder(folder, true)
-                } else {
-                    d.note("请先选择图纸文件夹")
-                }
-            }
+            Action::Batch if d.editable() => d.review_batch(),
             Action::Test if d.editable() => {
                 if let Err(e) = d.job() {
                     d.note(e)
@@ -340,23 +331,24 @@ impl View {
             .gap(px(17.))
             .child(heading("打印设置").flex_shrink_0())
             .child(
-                group("图纸文件夹").child(
+                group("图纸来源").when(d.folder.is_some(), |group| {
+                    group.child(line(path_label(&d.folder, ""), SOFT).truncate())
+                }).child(
                     row()
-                        .justify_between()
-                        .child(
-                            line(
-                                path_label(&d.folder, "尚未选择"),
-                                if d.folder.is_some() { INK } else { SOFT },
-                            )
-                            .truncate()
-                            .flex_1()
-                            .text_size(px(12.)),
-                        )
+                        .gap(px(8.))
+                        .child(Self::button(
+                            cx,
+                            "files",
+                            "选择文件",
+                            choose(d.folder.is_none() && !d.files.is_empty()),
+                            edit,
+                            Action::Pick(Pick::Files),
+                        ))
                         .child(Self::button(
                             cx,
                             "folder",
-                            "浏览",
-                            Look::Plain,
+                            "选择文件夹",
+                            choose(d.folder.is_some()),
                             edit,
                             Action::Pick(Pick::Folder),
                         )),
@@ -563,7 +555,11 @@ impl View {
                 let target = if d.sample {
                     d.files[0].display().to_string()
                 } else {
-                    d.folder.as_ref().unwrap().display().to_string()
+                    match &d.folder {
+                        Some(folder) => folder.display().to_string(),
+                        None if n == 1 => d.files[0].display().to_string(),
+                        None => format!("仅打印队列中已选的 {n} 张图纸"),
+                    }
                 };
                 base.child(
                     top.child(heading(if d.sample {
@@ -670,14 +666,14 @@ impl View {
                             } else {
                                 "拖入文件夹或 DWG 图纸"
                             }))
-                            .child(line("将按文件名排序，仅打印所在目录的图纸", SOFT))
+                            .child(line("选择文件仅加入所选 DWG，支持多选", SOFT))
                             .child(Self::button(
                                 cx,
                                 "pick-first",
-                                "选择图纸文件夹",
+                                "选择文件",
                                 Look::Chosen,
                                 edit,
-                                Action::Pick(Pick::Folder),
+                                Action::Pick(Pick::Files),
                             )),
                     )
                 } else {
@@ -822,12 +818,8 @@ impl Render for View {
             .text_color(rgb(INK))
             .bg(rgb(CLOUD))
             .on_drop(cx.listener(|v, files: &ExternalPaths, _, cx| {
-                if let Some(path) = files.paths().first()
-                    && v.state.editable()
-                {
-                    v.state.picked(Pick::Folder, path.clone());
-                    cx.notify();
-                }
+                v.state.dropped(files.paths());
+                cx.notify();
             }))
             .child(
                 row()

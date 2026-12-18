@@ -231,12 +231,12 @@ fn desktop_workflow() {
     d.devices.push(job().printer);
     d.selected = Some(0);
     d.media = Some(job().paper);
-    d.picked(Pick::Engine, fake(&t.0));
+    d.picked(Pick::Engine, vec![fake(&t.0)]);
     let first = t.0.join("a.dwg");
     let last = t.0.join("b.DWG");
     fs::write(&first, "ok").unwrap();
     fs::write(&last, "fail").unwrap();
-    d.picked(Pick::Folder, last);
+    d.picked(Pick::Folder, vec![t.0.clone()]);
     settle(&mut d);
     assert_eq!(d.files.len(), 2);
     assert_eq!(d.files[0], first);
@@ -256,12 +256,53 @@ fn desktop_workflow() {
     settle(&mut d);
     assert_eq!(d.rows[0].as_ref().unwrap().status, Status::Cancelled);
     fs::write(t.0.join("c.dwg"), "ok").unwrap();
-    d.scan_folder(t.0.clone(), true);
+    d.review_batch();
     settle(&mut d);
     assert_eq!(d.page, Page::Confirm);
     assert!(!d.sample);
     assert_eq!(d.files.len(), 3);
 }
+#[test]
+fn selected_drawings_stay_explicit_through_review() {
+    use desk::{Desk, Page, Pick};
+    let t = Temp::new();
+    let a = t.0.join("2.dwg");
+    let b = t.0.join("10.DWG");
+    fs::write(&a, "").unwrap();
+    fs::write(&b, "").unwrap();
+    let mut d = Desk::blank();
+    d.devices.push(job().printer);
+    d.selected = Some(0);
+    d.media = Some(job().paper);
+    d.engine = Some(job().engine);
+
+    d.dropped(std::slice::from_ref(&t.0));
+    settle(&mut d);
+    assert_eq!(d.files.len(), 2);
+    d.picked(Pick::Files, vec![b.clone()]);
+    assert!(d.folder.is_none());
+    assert_eq!(d.files, [b.clone()]);
+    assert_eq!(d.rows.len(), 1);
+    fs::write(t.0.join("extra.dwg"), "").unwrap();
+    d.review_batch();
+    assert_eq!(d.page, Page::Confirm);
+    assert!(!d.sample);
+    assert_eq!(d.files, [b.clone()]);
+
+    d.page = Page::Queue;
+    d.dropped(std::slice::from_ref(&a));
+    assert_eq!(d.files, [a.clone()]);
+    d.picked(Pick::Files, vec![b.clone(), a.clone(), b.clone()]);
+    assert_eq!(d.files, [a.clone(), b.clone()]);
+    d.dropped(&[b.clone(), t.0.clone()]);
+    d.picked(Pick::Files, vec![]);
+    assert_eq!(d.files, [a.clone(), b.clone()]);
+    d.dropped(&[b.clone(), a.clone()]);
+    d.review_batch();
+    assert_eq!(d.page, Page::Confirm);
+    assert_eq!(d.files, [a, b]);
+}
+
 #[test]
 fn rejects_invalid_setup() {
     let mut d = desk::Desk::blank();

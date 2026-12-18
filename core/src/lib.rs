@@ -179,13 +179,16 @@ pub fn scan(dir: &Path) -> io::Result<Vec<PathBuf>> {
             paths.push(p)
         }
     }
+    sort_drawings(&mut paths);
+    Ok(paths)
+}
+fn sort_drawings(paths: &mut [PathBuf]) {
     paths.sort_by(|a, b| {
         natural_cmp(
             a.file_name().unwrap().as_encoded_bytes(),
             b.file_name().unwrap().as_encoded_bytes(),
         )
     });
-    Ok(paths)
 }
 pub fn name(path: &Path) -> String {
     path.file_name()

@@ -20,6 +20,7 @@ pub enum Page {
 pub enum Pick {
     Engine,
     Folder,
+    Files,
     Single,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -169,41 +170,64 @@ impl Desk {
             let _ = tx.send(Update::Media(paper(&printer)));
         })
     }
-    pub fn picked(&mut self, kind: Pick, path: PathBuf) {
-        if !self.editable() {
+    pub fn picked(&mut self, kind: Pick, paths: Vec<PathBuf>) {
+        if !self.editable() || paths.is_empty() {
             return;
         }
+        let path = &paths[0];
         match kind {
             Pick::Engine => {
-                if is_engine(&path) {
+                if is_engine(path) {
                     self.note(format!("已选择 {}", path.display()));
-                    self.engine = Some(path);
+                    self.engine = Some(path.clone());
                     self.mode = Mode::Plot;
                 } else {
                     self.note("请选择 AutoCAD 安装目录中的 accoreconsole.exe")
                 }
             }
             Pick::Single => {
-                if !dwg(&path) {
+                if !dwg(path) {
                     self.note("请选择一张 DWG 图纸");
                     return;
                 }
                 self.folder = None;
-                self.set_files(vec![path]);
+                self.set_files(vec![path.clone()]);
                 self.confirm(true);
             }
-            Pick::Folder => {
-                if path.is_file() && !dwg(&path) {
-                    self.note("请拖入文件夹或 DWG 文件");
+            Pick::Folder => self.scan_folder(path.clone(), false),
+            Pick::Files => {
+                if !paths.iter().all(|p| dwg(p)) {
+                    self.note("请仅选择 DWG 文件，或单独拖入一个文件夹。原队列未更改");
                     return;
                 }
-                let folder = if dwg(&path) {
-                    path.parent().unwrap_or(Path::new(".")).to_path_buf()
-                } else {
-                    path
-                };
-                self.scan_folder(folder, false);
+                let mut seen = std::collections::HashSet::new();
+                let mut files: Vec<_> = paths
+                    .into_iter()
+                    .filter(|p| seen.insert(p.clone()))
+                    .collect();
+                sort_drawings(&mut files);
+                self.folder = None;
+                self.set_files(files);
+                self.page = Page::Queue;
+                self.note(format!("仅加入已选的 {} 张图纸", self.files.len()));
             }
+        }
+    }
+    pub fn dropped(&mut self, paths: &[PathBuf]) {
+        if !self.editable() {
+            return;
+        }
+        if let [folder] = paths && folder.is_dir() {
+            self.scan_folder(folder.clone(), false);
+        } else {
+            self.picked(Pick::Files, paths.to_vec());
+        }
+    }
+    pub fn review_batch(&mut self) {
+        if let Some(folder) = self.folder.clone() {
+            self.scan_folder(folder, true);
+        } else {
+            self.confirm(false);
         }
     }
     pub fn scan_folder(&mut self, folder: PathBuf, review: bool) {
@@ -252,12 +276,8 @@ impl Desk {
             self.note(e);
             return;
         }
-        if !sample && self.folder.is_none() {
-            self.note("请先选择图纸文件夹");
-            return;
-        }
         if self.files.is_empty() {
-            self.note("文件夹内没有 DWG 图纸");
+            self.note("队列为空，请选择 DWG 文件或图纸文件夹");
             return;
         }
         self.page = Page::Confirm;

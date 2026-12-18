@@ -2,9 +2,7 @@
 
 在 Windows 上批量打印 AutoCAD 图纸。可单选、多选 DWG，也可加载整个文件夹。程序按文件名自然排序，将图纸逐张打印到 A4 纸上，无需切换已打开的 AutoCAD 文档。
 
-**[下载 Windows x64 版（v2.1）](https://github.com/JamesLeeLz/CadBatchPrint/releases/download/v2.1/CadBatchPrint-v2.1-Windows-x64.zip)** · [版本记录](https://github.com/JamesLeeLz/CadBatchPrint/releases)
-
-> 文件多选需要 v2.2。使用 v2.1 时，拖入单张图纸会加载整个文件夹。
+**[下载 Windows x64 版（v2.2）](https://github.com/JamesLeeLz/CadBatchPrint/releases/download/v2.2/CadBatchPrint-v2.2-Windows-x64.zip)** · [版本记录](https://github.com/JamesLeeLz/CadBatchPrint/releases)
 
 ## 选择图纸
 
